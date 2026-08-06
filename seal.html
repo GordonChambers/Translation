@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Seal keys — Booth</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#0E2027;--petrol:#1D4E5A;--mineral:#DBE3E2;--lamp:#E9A13B;--brick:#AF4438;--dim:#6E8386;--hair:#B9C6C4}
+*{box-sizing:border-box}
+body{margin:0;background:var(--mineral);color:var(--ink);font-family:"IBM Plex Mono",ui-monospace,monospace;padding:26px 18px 60px}
+.wrap{max-width:760px;margin:0 auto}
+h1{font-family:"Bricolage Grotesque",system-ui,sans-serif;font-weight:500;font-size:clamp(26px,6vw,40px);
+  line-height:1.06;letter-spacing:-.02em;margin:0 0 10px}
+p{font-size:13px;line-height:1.75;color:var(--petrol);margin:0 0 20px;max-width:62ch}
+label{display:block;font-family:"Bricolage Grotesque",system-ui,sans-serif;font-size:10px;letter-spacing:.13em;
+  text-transform:uppercase;color:var(--dim);margin:18px 0 6px}
+input,textarea{width:100%;background:#F3F6F5;border:1px solid var(--hair);color:var(--ink);
+  font-family:inherit;font-size:13px;padding:10px;border-radius:2px}
+input:focus,textarea:focus{outline:2px solid var(--lamp);outline-offset:1px}
+textarea{min-height:230px;line-height:1.6;white-space:pre;overflow-wrap:normal;overflow-x:auto}
+.row{display:flex;gap:10px;margin-top:18px;flex-wrap:wrap}
+button{font-family:"Bricolage Grotesque",system-ui,sans-serif;font-weight:700;font-size:12px;letter-spacing:.1em;
+  text-transform:uppercase;background:var(--ink);color:#F3F6F5;border:none;padding:13px 20px;border-radius:2px;cursor:pointer}
+button.g{background:none;border:1px solid var(--hair);color:var(--petrol);font-weight:500}
+button:disabled{opacity:.45;cursor:default}
+.msg{margin-top:14px;font-size:12px;min-height:1.6em}
+.msg.bad{color:var(--brick)}
+.warn{border-left:2px solid var(--brick);padding:2px 0 2px 12px;font-size:12px;line-height:1.75;color:var(--ink);margin:22px 0 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Seal the keys before you push.</h1>
+  <p>This page runs entirely in your browser — nothing is sent anywhere. It encrypts your keys with your
+     passphrase (PBKDF2-SHA256, 600,000 rounds, AES-256-GCM) and writes the <strong>config.js</strong> that
+     Booth loads. Do this locally, then commit only the generated file.</p>
+
+  <label for="or">OpenRouter key</label>
+  <input id="or" type="password" placeholder="sk-or-v1-…" autocomplete="off">
+
+  <label for="el">ElevenLabs key (optional — only for Scribe)</label>
+  <input id="el" type="password" placeholder="sk_…" autocomplete="off">
+
+  <label for="p1">Passphrase</label>
+  <input id="p1" type="password" placeholder="five random words beat one clever word" autocomplete="new-password">
+
+  <label for="p2">Passphrase again</label>
+  <input id="p2" type="password" autocomplete="new-password">
+
+  <div class="row">
+    <button id="go">Seal keys</button>
+    <button class="g" id="dl" disabled>Download config.js</button>
+    <button class="g" id="cp" disabled>Copy</button>
+  </div>
+  <div class="msg" id="msg"></div>
+
+  <label for="out">config.js</label>
+  <textarea id="out" spellcheck="false" readonly></textarea>
+
+  <p class="warn">The sealed file is public once you push it. Anyone can copy the ciphertext and grind
+     passphrases against it offline, as fast as their hardware allows — the 600,000 rounds slow that down but
+     do not stop it. A short or reused passphrase will fall. Use a long one, keep a spend limit on the keys,
+     and rotate them if the passphrase ever leaks.</p>
+</div>
+
+<script>
+const el = id => document.getElementById(id);
+const b64 = u8 => btoa(String.fromCharCode(...u8));
+const b64d = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const ITER = 600000;
+
+async function derive(pass, salt, use){
+  const km = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({name:'PBKDF2', salt, iterations:ITER, hash:'SHA-256'},
+    km, {name:'AES-GCM', length:256}, false, use);
+}
+function say(t, bad){ el('msg').textContent = t; el('msg').className = 'msg' + (bad ? ' bad' : '') }
+
+el('go').onclick = async () => {
+  const or = el('or').value.trim(), elk = el('el').value.trim();
+  const p1 = el('p1').value, p2 = el('p2').value;
+  if(!or && !elk) return say('Add at least one key.', true);
+  if(p1.length < 10) return say('Use a passphrase of at least 10 characters. Longer is the whole defence here.', true);
+  if(p1 !== p2) return say('The two passphrases differ.', true);
+  el('go').disabled = true; say('Deriving key…');
+  try{
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const iv   = crypto.getRandomValues(new Uint8Array(12));
+    const key  = await derive(p1, salt, ['encrypt']);
+    const plain = new TextEncoder().encode(JSON.stringify({openrouter:or, elevenlabs:elk}));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM', iv}, key, plain));
+    const vault = {salt:b64(salt), iv:b64(iv), iterations:ITER, data:b64(ct)};
+
+    // read it straight back, so a broken file never reaches the repo
+    const rk = await derive(p1, salt, ['decrypt']);
+    const back = JSON.parse(new TextDecoder().decode(
+      await crypto.subtle.decrypt({name:'AES-GCM', iv:b64d(vault.iv)}, rk, b64d(vault.data))));
+    if(back.openrouter !== or) throw new Error('round-trip check failed');
+
+    el('out').value = `/* Booth config — safe to commit. Keys are encrypted; the passphrase is not here. */
+window.BOOTH_CONFIG = {
+  vault: ${JSON.stringify(vault, null, 2).replace(/\n/g, '\n  ')},
+  defaults: {
+    engine: "oneshot",                       // oneshot | openrouter | elevenlabs | browser
+    audioModel: "google/gemini-2.5-flash",
+    trModel: "google/gemini-2.5-flash-lite",
+    sttModel: "scribe_v1",
+    src: "auto",
+    tgt: "English",
+    maxSec: "7",
+    hangMs: "550",
+    gate: "0.012"
+  }
+};
+`;
+    el('dl').disabled = el('cp').disabled = false;
+    say('Sealed and verified. Save it as config.js next to index.html.');
+  }catch(e){
+    say('Sealing failed: ' + e.message, true);
+  }
+  el('go').disabled = false;
+};
+el('dl').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([el('out').value], {type:'text/javascript'}));
+  a.download = 'config.js'; a.click(); URL.revokeObjectURL(a.href);
+};
+el('cp').onclick = async () => {
+  await navigator.clipboard.writeText(el('out').value);
+  el('cp').textContent = 'Copied'; setTimeout(() => el('cp').textContent = 'Copy', 1400);
+};
+</script>
+</body>
+</html>

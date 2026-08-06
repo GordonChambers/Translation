@@ -1,0 +1,658 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Booth — live transcribe &amp; translate</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ink:#0E2027; --ink-2:#16323C; --petrol:#1D4E5A;
+  --mineral:#DBE3E2; --paper:#F3F6F5;
+  --lamp:#E9A13B; --brick:#AF4438;
+  --dim:#6E8386; --hair:#B9C6C4; --spine:76px;
+  --display:"Bricolage Grotesque",system-ui,sans-serif;
+  --body:"Newsreader",Georgia,serif;
+  --mono:"IBM Plex Mono",ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--mineral);color:var(--ink);font-family:var(--body);display:flex;flex-direction:column;-webkit-font-smoothing:antialiased}
+
+/* ── lock ─────────────────────────────────── */
+.lock{position:fixed;inset:0;z-index:60;background:var(--ink);color:var(--paper);
+  display:none;align-items:center;justify-content:center;padding:24px}
+.lock.on{display:flex}
+.lock-in{width:100%;max-width:380px}
+.lock h2{font-family:var(--display);font-weight:500;font-size:clamp(26px,7vw,38px);line-height:1.1;margin:0 0 8px;letter-spacing:-.01em}
+.lock p{font-family:var(--mono);font-size:12px;line-height:1.7;color:#89A0A6;margin:0 0 20px}
+.lock input{width:100%;background:#0A181E;border:1px solid #2C444C;color:#EAF1F1;
+  font-family:var(--mono);font-size:15px;padding:13px 12px;border-radius:2px}
+.lock input:focus{outline:2px solid var(--lamp);outline-offset:1px}
+.lock button{width:100%;margin-top:10px;font-family:var(--display);font-weight:700;font-size:13px;
+  letter-spacing:.12em;text-transform:uppercase;background:var(--lamp);color:var(--ink);
+  border:none;padding:14px;border-radius:2px;cursor:pointer}
+.lock button:disabled{opacity:.5;cursor:default}
+.lock-in .alt{display:block;width:100%;background:none;border:none;cursor:pointer;color:#89A0A6;font-weight:500;letter-spacing:.06em;text-transform:none;
+  font-family:var(--mono);font-size:12px;padding:12px 0 0;text-decoration:underline}
+.lock .why{color:var(--brick);min-height:1.6em;font-family:var(--mono);font-size:12px;margin:10px 0 0}
+
+/* ── top rail ─────────────────────────────── */
+.rail{position:sticky;top:0;z-index:20;background:var(--ink);color:var(--paper);padding:10px 16px 0}
+.rail-in{max-width:1100px;margin:0 auto;display:flex;align-items:center;gap:14px;font-family:var(--display)}
+.wordmark{font-weight:700;font-size:15px;letter-spacing:.14em;text-transform:uppercase;display:flex;align-items:center;gap:9px}
+.lamp{width:9px;height:9px;border-radius:50%;background:#3A4E56;flex:none}
+body.live .lamp{background:var(--lamp);box-shadow:0 0 0 4px rgba(233,161,59,.22);animation:breathe 1.6s ease-in-out infinite}
+@keyframes breathe{50%{box-shadow:0 0 0 9px rgba(233,161,59,0)}}
+.state{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#8FA5AB;font-family:var(--mono)}
+.route{margin-left:auto;font-family:var(--mono);font-size:12px;color:#B7C9CD;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.railbtn{background:none;border:1px solid #33474F;color:#CFDCDE;font-family:var(--display);font-size:12px;
+  letter-spacing:.08em;text-transform:uppercase;padding:6px 11px;border-radius:2px;cursor:pointer}
+.railbtn:hover{border-color:var(--lamp);color:var(--lamp)}
+.meter{height:2px;background:#22383F;margin-top:10px}
+.meter i{display:block;height:100%;width:0;background:var(--lamp);transition:width .08s linear}
+
+/* ── settings ─────────────────────────────── */
+.drawer{background:var(--ink-2);color:#DCE7E9;overflow:hidden;max-height:0;transition:max-height .28s ease}
+.drawer.open{max-height:760px}
+.drawer-in{max-width:1100px;margin:0 auto;padding:18px 16px 22px;
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:16px 20px}
+.f{display:flex;flex-direction:column;gap:6px;min-width:0}
+.f > label{font-family:var(--display);font-size:10px;letter-spacing:.13em;text-transform:uppercase;color:#93AAB0}
+.f input,.f select{background:#0C1D23;border:1px solid #2C444C;color:#EAF1F1;font-family:var(--mono);
+  font-size:13px;padding:8px 9px;border-radius:2px;width:100%}
+.f input:focus,.f select:focus{outline:2px solid var(--lamp);outline-offset:1px;border-color:var(--lamp)}
+.note{grid-column:1/-1;font-family:var(--mono);font-size:11px;line-height:1.7;color:#7F979D;margin:0}
+.keyrow{grid-column:1/-1;font-family:var(--mono);font-size:11px;color:#8FB0A8;margin:0}
+
+/* ── transcript ───────────────────────────── */
+main{flex:1;overflow-y:auto;padding:26px 16px 130px}
+.sheet{max-width:1100px;margin:0 auto}
+.heads{display:grid;grid-template-columns:1fr var(--spine) 1fr;align-items:end;padding-bottom:8px;
+  border-bottom:1px solid var(--hair);font-family:var(--display);font-size:10px;letter-spacing:.14em;
+  text-transform:uppercase;color:var(--dim)}
+.heads span:first-child{text-align:right}
+.heads span:nth-child(2){text-align:center}
+.rung{display:grid;grid-template-columns:1fr var(--spine) 1fr;align-items:start;padding:16px 0;
+  border-bottom:1px solid var(--hair);animation:rise .3s ease both}
+@keyframes rise{from{opacity:0;transform:translateY(7px)}}
+.src{text-align:right;font-size:17px;line-height:1.5;color:var(--dim);font-style:italic;overflow-wrap:anywhere}
+.tgt{font-size:20px;line-height:1.45;color:var(--ink);background:var(--paper);border-left:2px solid var(--petrol);
+  padding:8px 12px;margin-top:-8px;min-height:1.45em;overflow-wrap:anywhere}
+.tgt.err{border-left-color:var(--brick);color:var(--brick);font-family:var(--mono);font-size:13px;font-style:normal}
+.tgt.wait{color:var(--dim)}
+.caret{display:inline-block;width:.5ch;background:var(--petrol);animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.pin{display:flex;flex-direction:column;align-items:center;gap:4px;font-family:var(--mono);font-size:10px;
+  color:var(--dim);line-height:1.3;position:relative}
+.pin::before,.pin::after{content:"";position:absolute;top:9px;width:calc((var(--spine) - 18px)/2);height:1px;background:var(--hair)}
+.pin::before{right:calc(50% + 9px)}
+.pin::after{left:calc(50% + 9px)}
+.dot{width:9px;height:9px;border-radius:50%;border:1px solid var(--petrol);background:var(--mineral)}
+.rung.busy .dot{background:var(--lamp);border-color:var(--lamp)}
+.rung.done .dot{background:var(--petrol)}
+.ms{font-size:9px;white-space:nowrap}
+.empty{padding:70px 6px;max-width:46ch}
+.empty h1{font-family:var(--display);font-weight:500;font-size:clamp(30px,6vw,52px);line-height:1.05;margin:0 0 14px;letter-spacing:-.02em}
+.empty p{font-size:17px;line-height:1.6;color:var(--petrol);margin:0 0 8px}
+
+/* ── console ──────────────────────────────── */
+.console{position:fixed;bottom:0;left:0;right:0;z-index:20;background:rgba(219,227,226,.94);
+  backdrop-filter:blur(8px);border-top:1px solid var(--hair);padding:12px 16px}
+.console-in{max-width:1100px;margin:0 auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.talk{font-family:var(--display);font-weight:700;font-size:14px;letter-spacing:.1em;text-transform:uppercase;
+  background:var(--ink);color:var(--paper);border:none;border-radius:2px;padding:14px 26px;cursor:pointer;
+  display:flex;align-items:center;gap:10px}
+.talk:hover{background:var(--petrol)}
+body.live .talk{background:var(--brick)}
+.talk i{width:9px;height:9px;border-radius:50%;background:var(--lamp);display:block}
+body.live .talk i{border-radius:1px}
+.ghost{font-family:var(--display);font-size:12px;letter-spacing:.08em;text-transform:uppercase;background:none;
+  border:1px solid var(--hair);color:var(--petrol);padding:10px 14px;border-radius:2px;cursor:pointer}
+.ghost:hover{border-color:var(--petrol)}
+.ghost[disabled]{opacity:.4;cursor:default}
+.tally{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--dim);text-align:right}
+:focus-visible{outline:2px solid var(--lamp);outline-offset:2px}
+@media (max-width:720px){
+  :root{--spine:0px}
+  .heads{display:none}
+  .rung{grid-template-columns:1fr;gap:8px;padding:14px 0 16px}
+  .src{text-align:left;font-size:15px;order:2}
+  .tgt{order:1;margin-top:0;font-size:19px}
+  .pin{order:3;flex-direction:row;gap:8px;align-items:center}
+  .pin::before,.pin::after{display:none}
+  .tally{width:100%;text-align:left;margin-left:0}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<div class="lock" id="lock">
+  <div class="lock-in">
+    <h2>Booth is locked.</h2>
+    <p>The API keys for this page are encrypted. Enter the passphrase to open them.</p>
+    <input id="pass" type="password" placeholder="passphrase" autocomplete="current-password">
+    <button id="unlock">Unlock</button>
+    <p class="why" id="why"></p>
+    <button class="alt" id="skiplock">Use my own keys instead</button>
+  </div>
+</div>
+
+<header class="rail">
+  <div class="rail-in">
+    <div class="wordmark"><span class="lamp"></span>Booth</div>
+    <div class="state" id="state">idle</div>
+    <div class="route" id="route">—</div>
+    <button class="railbtn" id="gear" aria-expanded="false">Settings</button>
+  </div>
+  <div class="meter"><i id="meterbar"></i></div>
+</header>
+
+<section class="drawer" id="drawer">
+  <div class="drawer-in">
+    <p class="keyrow" id="keystate"></p>
+    <div class="f">
+      <label for="engine">Transcribe with</label>
+      <select id="engine">
+        <option value="oneshot">OpenRouter — one call, transcribe + translate</option>
+        <option value="openrouter">OpenRouter audio model</option>
+        <option value="elevenlabs">ElevenLabs Scribe</option>
+        <option value="browser">This browser (free, Chrome)</option>
+      </select>
+    </div>
+    <div class="f">
+      <label for="audioModel">Audio model</label>
+      <input id="audioModel" list="amodels" value="google/gemini-2.5-flash">
+      <datalist id="amodels">
+        <option value="google/gemini-2.5-flash"><option value="google/gemini-2.5-flash-lite">
+        <option value="google/gemini-2.5-pro"><option value="openai/gpt-4o-mini-audio-preview">
+        <option value="openai/gpt-4o-audio-preview">
+      </datalist>
+    </div>
+    <div class="f">
+      <label for="trModel">Translation model</label>
+      <input id="trModel" list="models" value="google/gemini-2.5-flash-lite">
+      <datalist id="models">
+        <option value="google/gemini-2.5-flash-lite"><option value="google/gemini-2.5-flash">
+        <option value="openai/gpt-4o-mini"><option value="anthropic/claude-haiku-4.5">
+        <option value="meta-llama/llama-3.3-70b-instruct">
+      </datalist>
+    </div>
+    <div class="f">
+      <label for="sttModel">Scribe model</label>
+      <input id="sttModel" value="scribe_v1">
+    </div>
+    <div class="f">
+      <label for="src">Spoken language</label>
+      <select id="src"></select>
+    </div>
+    <div class="f">
+      <label for="tgt">Translate into</label>
+      <input id="tgt" list="langs" value="English">
+      <datalist id="langs">
+        <option value="English"><option value="Spanish"><option value="French"><option value="German">
+        <option value="Portuguese"><option value="Italian"><option value="Dutch"><option value="Polish">
+        <option value="Turkish"><option value="Arabic"><option value="Hindi"><option value="Russian">
+        <option value="Ukrainian"><option value="Japanese"><option value="Korean">
+        <option value="Mandarin Chinese"><option value="Vietnamese"><option value="Indonesian">
+      </datalist>
+    </div>
+    <div class="f">
+      <label for="maxSec">Longest take (seconds)</label>
+      <input id="maxSec" type="number" min="2" max="20" step="0.5" value="7">
+    </div>
+    <div class="f">
+      <label for="hangMs">Cut after silence (ms)</label>
+      <input id="hangMs" type="number" min="150" max="2000" step="50" value="550">
+    </div>
+    <div class="f">
+      <label for="gate">Speech gate (0–0.1)</label>
+      <input id="gate" type="number" min="0" max="0.1" step="0.002" value="0.012">
+    </div>
+    <div class="f" id="manualKeys" style="display:none">
+      <label for="orKey">OpenRouter key</label>
+      <input id="orKey" type="password" placeholder="sk-or-v1-…" autocomplete="off">
+    </div>
+    <div class="f" id="manualKeys2" style="display:none">
+      <label for="elKey">ElevenLabs key</label>
+      <input id="elKey" type="password" placeholder="sk_…" autocomplete="off">
+    </div>
+    <p class="note">
+      Takes are cut at pauses in speech, not on a fixed clock — so the lag you see is mostly the model, not the timer.
+      One-call mode is the fastest: a single request returns the transcription and the translation in one stream.
+    </p>
+  </div>
+</section>
+
+<main id="main">
+  <div class="sheet">
+    <div class="heads"><span>Heard</span><span>Lag</span><span>Rendered</span></div>
+    <div id="feed"></div>
+    <div class="empty" id="empty">
+      <h1>Two columns, one voice, about a second apart.</h1>
+      <p>Speech is cut into takes at natural pauses, sent to a model that hears audio, and the translation streams back word by word.</p>
+      <p>Press <strong>Listen</strong>, or drop an audio file anywhere on this page.</p>
+    </div>
+  </div>
+</main>
+
+<footer class="console">
+  <div class="console-in">
+    <button class="talk" id="talk"><i></i><span id="talklabel">Listen</span></button>
+    <button class="ghost" id="pick">Audio file</button>
+    <input type="file" id="file" accept="audio/*,video/*" hidden>
+    <button class="ghost" id="copy" disabled>Copy transcript</button>
+    <button class="ghost" id="clear" disabled>Clear</button>
+    <div class="tally" id="tally"></div>
+  </div>
+</footer>
+
+<script src="config.js"></script>
+<script>
+const CFG = window.BOOTH_CONFIG || {};
+const KEYS = {or:'', el:''};          // memory only, never written to disk
+const el = id => document.getElementById(id);
+
+/* ── vault ────────────────────────────────── */
+const b64d = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function openVault(pass, v){
+  const km = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey(
+    {name:'PBKDF2', salt:b64d(v.salt), iterations:v.iterations||600000, hash:'SHA-256'},
+    km, {name:'AES-GCM', length:256}, false, ['decrypt']);
+  const pt = await crypto.subtle.decrypt({name:'AES-GCM', iv:b64d(v.iv)}, key, b64d(v.data));
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+function showManualKeys(){
+  el('manualKeys').style.display = el('manualKeys2').style.display = 'flex';
+  el('keystate').textContent = 'Keys: entered by hand, this tab only.';
+}
+async function tryUnlock(){
+  const btn = el('unlock'), pass = el('pass').value;
+  if(!pass) return;
+  btn.disabled = true; btn.textContent = 'Deriving key…'; el('why').textContent = '';
+  try{
+    const k = await openVault(pass, CFG.vault);
+    KEYS.or = k.openrouter || ''; KEYS.el = k.elevenlabs || '';
+    el('lock').classList.remove('on');
+    el('keystate').textContent = 'Keys: unlocked from the vault, held in memory only. Reload asks again.';
+  }catch(e){
+    el('why').textContent = 'That passphrase does not open this vault.';
+    el('pass').select();
+  }
+  btn.disabled = false; btn.textContent = 'Unlock';
+}
+el('unlock').onclick = tryUnlock;
+el('pass').addEventListener('keydown', e => {if(e.key === 'Enter') tryUnlock()});
+el('skiplock').onclick = () => {
+  el('lock').classList.remove('on'); showManualKeys();
+  el('drawer').classList.add('open'); el('gear').setAttribute('aria-expanded','true');
+};
+if(CFG.vault && crypto.subtle){
+  el('lock').classList.add('on');
+  setTimeout(() => el('pass').focus(), 60);
+}else{
+  showManualKeys();
+}
+function needOR(){ if(!KEYS.or && !el('orKey').value) throw new Error('No OpenRouter key. Unlock the vault or paste one in Settings.'); return KEYS.or || el('orKey').value.trim() }
+function needEL(){ if(!KEYS.el && !el('elKey').value) throw new Error('No ElevenLabs key. Unlock the vault or paste one in Settings.'); return KEYS.el || el('elKey').value.trim() }
+
+/* ── settings ─────────────────────────────── */
+const LANGS=[["auto","Detect automatically"],["en","English"],["es","Spanish"],["fr","French"],["de","German"],
+["pt","Portuguese"],["it","Italian"],["nl","Dutch"],["pl","Polish"],["tr","Turkish"],["ar","Arabic"],
+["hi","Hindi"],["ru","Russian"],["uk","Ukrainian"],["ja","Japanese"],["ko","Korean"],["zh","Chinese"],
+["vi","Vietnamese"],["id","Indonesian"],["sv","Swedish"],["cs","Czech"],["ro","Romanian"],["el","Greek"],["he","Hebrew"]];
+const srcSel = el('src');
+for(const [c,n] of LANGS){const o=document.createElement('option');o.value=c;o.textContent=n;srcSel.appendChild(o)}
+
+const FIELDS=['engine','audioModel','trModel','sttModel','src','tgt','maxSec','hangMs','gate'];
+const S={};
+for(const k of FIELDS) if(CFG.defaults && CFG.defaults[k] !== undefined) el(k).value = CFG.defaults[k];
+function read(){
+  for(const k of FIELDS) S[k] = el(k).value.trim();
+  S.maxMs = Math.max(2000,(parseFloat(S.maxSec)||7)*1000);
+  S.hang  = Math.max(150,parseFloat(S.hangMs)||550);
+  S.gateV = parseFloat(S.gate)||0;
+  const engineName = el('engine').options[el('engine').selectedIndex].text.split(' —')[0];
+  el('route').textContent = `${srcSel.options[srcSel.selectedIndex].text} → ${S.tgt||'—'} · ${engineName}`;
+}
+FIELDS.forEach(k => el(k).addEventListener('change', read));
+read();
+el('gear').onclick = () => {
+  const open = el('drawer').classList.toggle('open');
+  el('gear').setAttribute('aria-expanded', String(open));
+};
+
+/* ── feed ─────────────────────────────────── */
+const feed = el('feed'); let segs = [], n = 0;
+function addRung(){
+  const s = {id:++n, src:'', tgt:'', t0:performance.now()};
+  const row = document.createElement('div');
+  row.className = 'rung busy';
+  row.innerHTML = `<div class="src">listening back…</div>
+    <div class="pin"><span class="dot"></span><span class="ms"></span></div>
+    <div class="tgt wait">—</div>`;
+  s.row=row; s.eSrc=row.querySelector('.src'); s.eTgt=row.querySelector('.tgt'); s.eMs=row.querySelector('.ms');
+  feed.appendChild(row); segs.push(s);
+  el('empty').style.display='none'; el('copy').disabled=el('clear').disabled=false;
+  nudge(); return s;
+}
+function nudge(){const m=el('main'); if(m.scrollHeight-m.scrollTop-m.clientHeight<260) m.scrollTop=m.scrollHeight}
+function drop(s){
+  s.row.remove(); segs = segs.filter(x => x !== s);
+  if(!segs.length){el('empty').style.display=''; el('copy').disabled=el('clear').disabled=true}
+}
+function fail(s,msg){s.row.className='rung done'; s.eTgt.className='tgt err'; s.eTgt.textContent=msg}
+function paint(s,text,streaming){
+  s.eTgt.className='tgt'; s.eTgt.textContent='';
+  s.eTgt.append(document.createTextNode(text));
+  if(streaming){const c=document.createElement('span');c.className='caret';c.innerHTML='&nbsp;';s.eTgt.append(c)}
+  nudge();
+}
+function finish(s){
+  s.tgt = (s.tgt||'').trim();
+  s.eTgt.className='tgt'; s.eTgt.textContent = s.tgt || '(nothing)';
+  s.row.className='rung done';
+  s.eMs.textContent = `${((performance.now()-s.t0)/1000).toFixed(1)}s`;
+  tally();
+}
+function tally(){
+  const done = segs.filter(s => s.lagMs);
+  if(!done.length){el('tally').textContent=''; return}
+  const med = done.map(s=>s.lagMs).sort((a,b)=>a-b)[Math.floor(done.length/2)];
+  el('tally').textContent = `${segs.length} takes · median lag ${(med/1000).toFixed(1)}s`;
+}
+
+/* ── providers ────────────────────────────── */
+const OR = 'https://openrouter.ai/api/v1/chat/completions';
+function orHeaders(){return {'Content-Type':'application/json','Authorization':'Bearer '+needOR()}}
+const b64of = blob => new Promise((res,rej)=>{
+  const r=new FileReader(); r.onload=()=>res(r.result.split(',')[1]); r.onerror=()=>rej(new Error('Could not read audio')); r.readAsDataURL(blob);
+});
+function spokenName(){return S.src&&S.src!=='auto' ? srcSel.options[srcSel.selectedIndex].text : ''}
+
+async function scribe(blob){
+  const fd = new FormData();
+  fd.append('file', blob, 'take.wav');
+  fd.append('model_id', S.sttModel||'scribe_v1');
+  fd.append('tag_audio_events','false'); fd.append('diarize','false');
+  if(S.src && S.src!=='auto') fd.append('language_code', S.src);
+  const r = await fetch('https://api.elevenlabs.io/v1/speech-to-text',{method:'POST',headers:{'xi-api-key':needEL()},body:fd});
+  if(!r.ok) throw new Error(`Scribe ${r.status}: ${(await r.text()).slice(0,150)}`);
+  return ((await r.json()).text||'').trim();
+}
+
+async function hearWithModel(blob){
+  const from = spokenName() ? ` The speaker is using ${spokenName()}.` : '';
+  const body = {model:S.audioModel, temperature:0, max_tokens:1000, messages:[{role:'user',content:[
+    {type:'text',text:`Transcribe this audio verbatim.${from} Output only the words spoken — no labels, no timestamps, no commentary, no description of sounds. If there is no intelligible speech, output exactly NOSPEECH.`},
+    {type:'input_audio',input_audio:{data:await b64of(blob),format:'wav'}}]}]};
+  const r = await fetch(OR,{method:'POST',headers:orHeaders(),body:JSON.stringify(body)});
+  if(!r.ok) throw new Error(`OpenRouter ${r.status}: ${(await r.text()).slice(0,150)}`);
+  const t = ((await r.json()).choices?.[0]?.message?.content||'').trim();
+  return /^NOSPEECH/i.test(t) ? '' : t;
+}
+
+async function stream(body, onDelta){
+  const r = await fetch(OR,{method:'POST',headers:orHeaders(),body:JSON.stringify(body)});
+  if(!r.ok) throw new Error(`OpenRouter ${r.status}: ${(await r.text()).slice(0,150)}`);
+  const rd = r.body.getReader(), dec = new TextDecoder();
+  let buf='';
+  for(;;){
+    const {done,value} = await rd.read();
+    if(done) break;
+    buf += dec.decode(value,{stream:true});
+    const lines = buf.split('\n'); buf = lines.pop();
+    for(const line of lines){
+      if(!line.startsWith('data:')) continue;
+      const raw = line.slice(5).trim();
+      if(!raw || raw === '[DONE]') continue;
+      let j; try{ j = JSON.parse(raw) }catch{ continue }
+      const d = j.choices?.[0]?.delta?.content;
+      if(d) onDelta(d);
+    }
+  }
+}
+
+const CUT = '>>>';
+function interpreterPrompt(){
+  const from = spokenName() ? ` from ${spokenName()}` : '';
+  return `You are a simultaneous interpreter. Translate each message${from} into ${S.tgt||'English'}.
+Output the translation and nothing else — no quotes, no notes, no romanisation, no commentary.
+Keep names, numbers, units and acronyms exact. Match the speaker's register.
+Takes arrive mid-sentence: translate the fragment as given, do not finish it or invent content.
+If a message is already in ${S.tgt||'English'}, return it unchanged.`;
+}
+function context(upTo){
+  const out = [];
+  for(const s of segs.filter(x => x.id < upTo && x.src && x.tgt).slice(-2))
+    out.push({role:'user',content:s.src},{role:'assistant',content:s.tgt});
+  return out;
+}
+async function translate(s){
+  let first = 0;
+  s.tgt = '';
+  await stream({model:S.trModel, stream:true, temperature:0, max_tokens:1000,
+    messages:[{role:'system',content:interpreterPrompt()},...context(s.id),{role:'user',content:s.src}]},
+    d => {
+      if(!first){first = performance.now(); s.lagMs = first - s.t0; tally()}
+      s.tgt += d; paint(s, s.tgt, true);
+    });
+  finish(s);
+}
+
+/* one request: hear it and interpret it in the same stream */
+async function oneShot(s, blob){
+  const from = spokenName() ? ` The speaker is using ${spokenName()}.` : '';
+  const sys = `You are a simultaneous interpreter listening to a short take of live speech.${from}
+Write the verbatim transcription of what is said. Then write ${CUT} on its own. Then write the translation into ${S.tgt||'English'}.
+Nothing else: no labels, no timestamps, no notes. Keep names, numbers and units exact.
+The take may start or end mid-sentence — render the fragment as it is, do not complete it.
+If there is no intelligible speech, output exactly NOSPEECH and nothing more.`;
+  let full = '', first = 0;
+  await stream({model:S.audioModel, stream:true, temperature:0, max_tokens:1400,
+    messages:[{role:'user',content:[{type:'text',text:sys},
+      {type:'input_audio',input_audio:{data:await b64of(blob),format:'wav'}}]}]},
+    d => {
+      full += d;
+      if(!first){first = performance.now(); s.lagMs = first - s.t0; tally()}
+      const i = full.indexOf(CUT);
+      if(i < 0){ s.eSrc.textContent = full.trim() || 'listening back…'; }
+      else{
+        s.src = full.slice(0,i).trim();
+        s.tgt = full.slice(i + CUT.length).replace(/^\s+/,'');
+        s.eSrc.textContent = s.src;
+        paint(s, s.tgt, true);
+      }
+    });
+  if(/^NOSPEECH/i.test(full.trim())){ drop(s); return }
+  if(!s.src && !s.tgt){ s.src = full.trim(); s.tgt = ''; s.eSrc.textContent = s.src }
+  finish(s);
+}
+
+/* ── one take, end to end ─────────────────── */
+async function handleTake(blob, presetText){
+  const s = addRung();
+  try{
+    if(presetText === undefined && S.engine === 'oneshot'){ await oneShot(s, blob); return }
+    s.src = presetText !== undefined ? presetText
+          : S.engine === 'elevenlabs' ? await scribe(blob)
+          : await hearWithModel(blob);
+    if(!s.src){ drop(s); return }
+    s.eSrc.textContent = s.src;
+    s.eMs.textContent = `${((performance.now()-s.t0)/1000).toFixed(1)}s`;
+    await translate(s);
+  }catch(e){
+    if(!s.src) s.eSrc.textContent = '(no text)';
+    fail(s, e.message);
+  }
+}
+
+/* ── capture: PCM in, WAV out, cut at pauses ─ */
+const SR = 16000;
+let stream_ = null, live = false, ac = null, node = null, sink = null, srcN = null, sr = null, level = 0, rafId = 0;
+
+function downsample(buf, from, to){
+  if(from === to) return Float32Array.from(buf);
+  const ratio = from/to, len = Math.floor(buf.length/ratio), out = new Float32Array(len);
+  for(let i=0;i<len;i++){
+    const a = Math.floor(i*ratio), b = Math.min(buf.length, Math.floor((i+1)*ratio));
+    let s=0,c=0; for(let j=a;j<b;j++){s+=buf[j];c++}
+    out[i] = c ? s/c : 0;
+  }
+  return out;
+}
+function wav(frames, rate){
+  let len = 0; for(const f of frames) len += f.length;
+  const buf = new ArrayBuffer(44 + len*2), v = new DataView(buf);
+  const str = (o,s) => {for(let i=0;i<s.length;i++) v.setUint8(o+i, s.charCodeAt(i))};
+  str(0,'RIFF'); v.setUint32(4, 36+len*2, true); str(8,'WAVE'); str(12,'fmt ');
+  v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
+  v.setUint32(24,rate,true); v.setUint32(28,rate*2,true); v.setUint16(32,2,true); v.setUint16(34,16,true);
+  str(36,'data'); v.setUint32(40, len*2, true);
+  let o = 44;
+  for(const f of frames) for(let i=0;i<f.length;i++,o+=2){
+    const x = Math.max(-1, Math.min(1, f[i]));
+    v.setInt16(o, x < 0 ? x*0x8000 : x*0x7FFF, true);
+  }
+  return new Blob([buf], {type:'audio/wav'});
+}
+
+function startCapture(){
+  ac = new (window.AudioContext||window.webkitAudioContext)();
+  srcN = ac.createMediaStreamSource(stream_);
+  node = ac.createScriptProcessor(4096, 1, 1);
+  sink = ac.createGain(); sink.gain.value = 0;
+  let pre = [], seg = [], segN = 0, speaking = false, quiet = 0;
+  const preFrames = 3;                            // ~250ms of lead-in
+  node.onaudioprocess = e => {
+    if(!live) return;
+    const f = downsample(e.inputBuffer.getChannelData(0), ac.sampleRate, SR);
+    let sum = 0; for(const x of f) sum += x*x;
+    const rms = Math.sqrt(sum/f.length);
+    level = rms;
+    const ms = f.length/SR*1000;
+    if(rms >= S.gateV){
+      quiet = 0;
+      if(!speaking){ speaking = true; seg = pre.slice(); segN = seg.reduce((a,x)=>a+x.length,0) }
+      seg.push(f); segN += f.length;
+      if(segN/SR*1000 >= S.maxMs) cut();
+    }else if(speaking){
+      seg.push(f); segN += f.length; quiet += ms;
+      if(quiet >= S.hang) cut();
+    }
+    pre.push(f); if(pre.length > preFrames) pre.shift();
+  };
+  function cut(){
+    const ms = segN/SR*1000;
+    if(ms >= 350) handleTake(wav(seg, SR));
+    seg = []; segN = 0; speaking = false; quiet = 0;
+  }
+  srcN.connect(node); node.connect(sink); sink.connect(ac.destination);
+  if(ac.state === 'suspended') ac.resume();
+  const bar = el('meterbar');
+  (function loop(){
+    if(!live){bar.style.width='0'; return}
+    bar.style.width = Math.min(100, level*420) + '%';
+    rafId = requestAnimationFrame(loop);
+  })();
+}
+
+function browserSR(){
+  const R = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if(!R){ setLive(false); alert('This browser has no speech recognition. Pick another engine in Settings.'); return }
+  sr = new R();
+  sr.lang = (S.src && S.src !== 'auto') ? S.src : navigator.language;
+  sr.continuous = true; sr.interimResults = true;
+  sr.onresult = e => {
+    for(let i=e.resultIndex;i<e.results.length;i++)
+      if(e.results[i].isFinal){
+        const t = e.results[i][0].transcript.trim();
+        if(t) handleTake(null, t);
+      }
+  };
+  sr.onerror = ev => el('state').textContent = 'speech error: ' + ev.error;
+  sr.onend = () => { if(live) try{ sr.start() }catch(e){} };
+  sr.start();
+}
+function setLive(on, label){
+  live = on; document.body.classList.toggle('live', on);
+  el('talklabel').textContent = on ? 'Stop' : 'Listen';
+  el('state').textContent = label || (on ? 'listening' : 'idle');
+}
+async function start(){
+  read();
+  try{
+    stream_ = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+  }catch(e){
+    el('state').textContent = 'microphone blocked';
+    alert('The microphone was refused. Serve this page over https (GitHub Pages is fine) and allow the mic, or use an audio file.');
+    return;
+  }
+  setLive(true);
+  if(S.engine === 'browser') browserSR(); else startCapture();
+}
+function stop(){
+  setLive(false,'idle');
+  cancelAnimationFrame(rafId);
+  try{ if(sr){ sr.onend = null; sr.stop() } }catch(e){}
+  sr = null;
+  try{ node && (node.onaudioprocess = null) }catch(e){}
+  try{ srcN && srcN.disconnect(); node && node.disconnect(); sink && sink.disconnect() }catch(e){}
+  try{ ac && ac.close() }catch(e){}
+  ac = node = sink = srcN = null;
+  if(stream_){ stream_.getTracks().forEach(t => t.stop()); stream_ = null }
+}
+el('talk').onclick = () => live ? stop() : start();
+
+/* ── audio file ───────────────────────────── */
+el('pick').onclick = () => el('file').click();
+el('file').onchange = e => {const f = e.target.files[0]; if(f) runFile(f); e.target.value = ''};
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', e => {e.preventDefault(); const f = e.dataTransfer.files[0]; if(f) runFile(f)});
+
+async function runFile(f){
+  read();
+  el('state').textContent = 'decoding ' + f.name;
+  let mono, rate;
+  try{
+    const ctx = new (window.AudioContext||window.webkitAudioContext)();
+    const ab = await ctx.decodeAudioData(await f.arrayBuffer());
+    mono = ab.getChannelData(0); rate = ab.sampleRate;
+    ctx.close();
+  }catch(err){
+    el('state').textContent = 'idle';
+    alert('This browser could not decode that file. Try wav, mp3, m4a or ogg.');
+    return;
+  }
+  const pcm = downsample(mono, rate, SR);
+  const per = 45 * SR;                             // 45s pieces keep requests small
+  const parts = [];
+  for(let i=0;i<pcm.length;i+=per) parts.push(wav([pcm.subarray(i, Math.min(pcm.length, i+per))], SR));
+  el('state').textContent = `${parts.length} piece${parts.length>1?'s':''} to run`;
+  let i = 0;
+  await Promise.all(Array.from({length:Math.min(3, parts.length)}, async () => {
+    while(i < parts.length) await handleTake(parts[i++]);
+  }));
+  el('state').textContent = 'idle';
+}
+
+/* ── utilities ────────────────────────────── */
+el('copy').onclick = async () => {
+  const txt = segs.map(s => `${s.src}\n→ ${s.tgt||''}`).join('\n\n');
+  try{ await navigator.clipboard.writeText(txt); el('copy').textContent = 'Copied' }
+  catch(e){ el('copy').textContent = 'Copy blocked' }
+  setTimeout(() => el('copy').textContent = 'Copy transcript', 1400);
+};
+el('clear').onclick = () => {
+  feed.innerHTML = ''; segs = []; n = 0;
+  el('empty').style.display = ''; el('tally').textContent = '';
+  el('copy').disabled = el('clear').disabled = true;
+};
+window.addEventListener('beforeunload', () => {if(live) stop()});
+</script>
+</body>
+</html>
